@@ -2803,3 +2803,59 @@ async def test_auto_naming_names_and_announces_once(
         record = await app.wiring.service.resume_session(app.session_id)
         assert record.name == "apollo is blocked"
         assert record.name_source == "model"
+
+
+class _FailingChainRepository(_SiblingFactRepository):
+    """FactRepository stand-in whose lineage lookup hits a storage error."""
+
+    async def supersession_chain(self, fact_id: str) -> list[str]:
+        raise RuntimeError("db unavailable")
+
+
+async def test_a_failed_lineage_lookup_is_shown_not_silently_empty(
+    paa_home: Path,
+    db: Database,
+    ledger: LedgerStore,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #319: a storage error reads as unavailable, never as no history."""
+    stamp = datetime(2026, 1, 1, tzinfo=UTC)
+    fact = SimpleNamespace(
+        id="fact-1",
+        statement="a short fact",
+        confidence=1.0,
+        initial_confidence=1.0,
+        importance=0.9,
+        domain="semantic",
+        use_count=3,
+        created_at=stamp,
+        last_queried_at=stamp,
+        source_signal_id=None,
+    )
+    app = ChatApp(_wiring(ledger, db, paa_home, tmp_path))
+    async with app.run_test() as pilot:
+        await _wait_for_setup(app)
+        monkeypatch.setattr("paa.tui.chat.app.FactRepository", _FailingChainRepository)
+        await app.open_fact_detail(fact)
+        await pilot.pause()
+        lineage = _static_text(app.screen.query_one("#fact-lineage", Static))
+        assert "supersession chain unavailable: RuntimeError" in lineage
+
+
+def test_rail_shows_failed_lookups_instead_of_none_served() -> None:
+    """Issue #319: failed lookups are reported on the rail, not as 'none served'."""
+    from paa.tui.chat.widgets import MemoryRail
+
+    class _Sink:
+        def __init__(self) -> None:
+            self.shown: list[str] = []
+
+        def update(self, value: object) -> None:
+            self.shown.append(str(value))
+
+    rail = object.__new__(MemoryRail)
+    rail._consulted = _Sink()
+    rail.set_consulted([], unavailable=2)
+    assert "unavailable" in rail._consulted.shown[-1]
+    assert "none served" not in rail._consulted.shown[-1]

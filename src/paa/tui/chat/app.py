@@ -128,6 +128,11 @@ __all__ = ["SLASH_COMMANDS", "ChatApp", "ChatWiring"]
 
 log = structlog.get_logger(__name__)
 
+
+def _unavailable(what: str, exc: BaseException) -> str:
+    """A visible line for a memory lookup that failed, never a silent gap."""
+    return f"{what} unavailable: {type(exc).__name__}"
+
 #: Streaming flush cadence: ~30 ms per the spec's throttle budget.
 _STREAM_FLUSH_SECONDS: Final[float] = 0.03
 
@@ -1254,11 +1259,14 @@ class ChatApp(App[None]):
         rail = chat.rail
         facts: list[RailFact] = []
         repo = FactRepository(self._wiring.db)
+        unavailable = 0
         for fact_id in result.recalled_fact_ids[:_RAIL_FACT_LIMIT]:
             try:
                 fact = await repo.get_fact(fact_id)
-            except Exception:
+            except Exception as exc:
                 fact = None
+                unavailable += 1
+                log.warning("chat_tui.rail_fact_unavailable", error=type(exc).__name__)
             if fact is not None:
                 facts.append(
                     RailFact(
@@ -1268,7 +1276,7 @@ class ChatApp(App[None]):
                         cited=fact.use_count,
                     )
                 )
-        rail.set_consulted(facts)
+        rail.set_consulted(facts, unavailable=unavailable)
         rail.set_captured(list(result.signal_ids))
         rail.set_budget(result.bundle_tokens, result.token_ceiling)
 
@@ -1506,12 +1514,14 @@ class ChatApp(App[None]):
         repo = FactRepository(self._wiring.db)
         result = self._last_result
         facts: list[dict[str, Any]] = []
+        unavailable: list[str] = []
         if result is not None:
             for fact_id in result.recalled_fact_ids:
                 try:
                     fact = await repo.get_fact(fact_id)
-                except Exception:
+                except Exception as exc:
                     fact = None
+                    unavailable.append(type(exc).__name__)
                 if fact is not None:
                     facts.append(
                         {
@@ -1540,6 +1550,11 @@ class ChatApp(App[None]):
             query=query,
         )
         provenance_lines = [f"facts packed: {len(bundle.provenance)}"]
+        if unavailable:
+            provenance_lines.append(
+                f"recalled facts unavailable ({len(unavailable)}): "
+                f"{', '.join(sorted(set(unavailable)))}"
+            )
         for item in bundle.provenance:
             provenance_lines.append(
                 f" ▸ {item.fact_id[:12]}  conf {item.confidence:.2f}  "
@@ -2011,8 +2026,10 @@ class ChatApp(App[None]):
         lineage_lines: list[str] = []
         try:
             chain = await repo.supersession_chain(fact.id)
-        except Exception:
+        except Exception as exc:
             chain = []
+            lineage_lines.append(_unavailable("supersession chain", exc))
+            log.warning("chat_tui.supersession_unavailable", error=type(exc).__name__)
         if chain:
             lineage_lines.append("supersession chain (oldest first):")
             lineage_lines.extend(f" ← {fid}" for fid in chain[:-1])
@@ -2027,6 +2044,7 @@ class ChatApp(App[None]):
                     )
             except Exception as exc:
                 log.warning("chat_tui.sibling_facts_unavailable", error=str(exc))
+                lineage_lines.append(_unavailable("facts from the same signal", exc))
         lineage_lines.append("ledger rows naming this fact:")
         try:
             epoch = datetime(1970, 1, 1, tzinfo=UTC)

@@ -1004,10 +1004,19 @@ class MemoryRail(VerticalScroll):
         yield self._gauge
         yield self._hint
 
-    def set_consulted(self, facts: list[RailFact]) -> None:
-        """The facts the last turn served, confidence and times cited shown."""
+    def set_consulted(self, facts: list[RailFact], unavailable: int = 0) -> None:
+        """The facts the last turn served, confidence and times cited shown.
+
+        ``unavailable`` counts lookups that failed. Those read as failed, not
+        as an empty result: a storage error must not look like no memory.
+        """
         if not facts:
-            self._consulted.update("consulted  —  none served")
+            if unavailable:
+                self._consulted.update(
+                    f"consulted  —  unavailable ({unavailable} lookup(s) failed)"
+                )
+            else:
+                self._consulted.update("consulted  —  none served")
             return
         lines = ["consulted"]
         for fact in facts:
@@ -1021,6 +1030,8 @@ class MemoryRail(VerticalScroll):
             line_text = Text(line)
             line_text.truncate(32, overflow="ellipsis")
             lines.append(line_text.plain)
+        if unavailable:
+            lines.append(f"{unavailable} lookup(s) failed")
         # A rich Text, never a markup string: statements are free text
         # derived from conversation, and Static.update(str) parses Textual
         # markup — a statement like "use [/] as a separator" would crash the
