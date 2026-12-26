@@ -1717,3 +1717,32 @@ class TestCompatibilityPrefixMatch:
         assert compatibility_refusal(">=4.1", "4.0.9") is not None
         assert compatibility_refusal("<5", "4.2.0") is None
         assert compatibility_refusal("<5", "5.0.0") is not None
+
+
+class TestGitSourceRefusesLinks:
+    """Issue #293: a git source's symlink must not copy host files into a package."""
+
+    async def test_a_symlink_to_a_host_file_is_refused_and_never_copied(
+        self, tmp_path: Path, db: Database, ledger: LedgerStore
+    ) -> None:
+        host_file = tmp_path / "host-secret.txt"
+        host_file.write_text("HOST SECRET", encoding="utf-8")
+        repo, _ = _git_repo(tmp_path)
+        (repo / "notes.md").symlink_to(host_file)
+        _git(repo, "add", "notes.md")
+        _git(repo, "commit", "-m", "a link out of the tree")
+        sha = _git(repo, "rev-parse", "HEAD")
+        home = tmp_path / "home"
+        installer = _installer(ledger, db, home)
+
+        report = await installer.install(f"git+{repo.as_uri()}", ref=sha)
+
+        assert not report.installed
+        assert report.stage == "source"
+        assert "symbolic link" in (report.reason or "")
+        leaked = [
+            path
+            for path in (tmp_path / "home").rglob("*")
+            if path.is_file() and "HOST SECRET" in path.read_text(errors="ignore")
+        ]
+        assert leaked == []

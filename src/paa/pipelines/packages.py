@@ -656,9 +656,33 @@ async def _resolve_git(url: str, ref: str | None, scratch: Path) -> tuple[Path, 
     # The package is the worktree, not the repository: ``.git`` never
     # enters the payload (the content hash and the gates clear the
     # *files*, and a clone's history is neither).
+    _refuse_links(clone)
     package_dir = scratch / "package"
     shutil.copytree(clone, package_dir, ignore=shutil.ignore_patterns(".git"))
     return package_dir, sha
+
+
+def _refuse_links(tree: Path) -> None:
+    """Refuse a source tree that holds a symbolic link (issue #293).
+
+    A link can point at any file the installing user can read, and copytree
+    follows links by default, so one would copy host files into the package
+    before any gate ran. A package is plain files and directories.
+    """
+    import os
+
+    for dirpath, dirnames, filenames in os.walk(tree):
+        if Path(dirpath) == tree:
+            dirnames[:] = [name for name in dirnames if name != ".git"]
+        for name in dirnames + filenames:
+            entry = Path(dirpath) / name
+            if entry.is_symlink():
+                raise PipelinePackageError(
+                    "the source contains a symbolic link "
+                    f"({entry.relative_to(tree)}); a package may hold files and "
+                    "directories only, because a link can point outside the tree",
+                    stage=STAGE_SOURCE,
+                )
 
 
 async def _resolve_git_source(
