@@ -154,6 +154,16 @@ v1 journals the boundary (asks, reads) and leaves the agent's unmediated
 workspace effects to the sandbox, which is exactly the gap that measurement
 exists to quantify.
 
+The policy's blind spot, stated (issue #279). A permission decision is made on the
+tool name and arguments the agent reports in `session/request_permission`
+(`toolCall.name` and `rawInput`), and the mediator cannot verify that report. An
+agent can ask for approval of a benign-looking call and then perform a different
+action. So the journal's record of an ask is what the agent claimed it was doing,
+not what it did. The sandbox is the enforcing boundary; the mediator is an audit
+surface and a check on stated intent, not an independent one. Cross-checking the
+protocol's structured fields (tool kind, locations) against the reported arguments
+is a candidate follow-up and is not implemented.
+
 To move back: the scope widens method by method (each new method carries
 its own tests and its own honesty about what the front actually drives),
 but the two structural decisions — the shared framing kit and the jailed,
