@@ -40,12 +40,16 @@ def resolve_opencode_acp_command(
     than being folded into the mismatch; only a probe that cannot run at
     all stays the generic capability failure.
     """
-    binary = shutil.which(binary_name)
-    if binary is None:
+    found = shutil.which(binary_name)
+    if found is None:
         raise PaaError(
             "OpenCode CLI is not on PATH; install the verified OpenCode build first",
             binary=binary_name,
         )
+    # Pin the real absolute file once: the probe checks it and the returned
+    # command spawns it. A relative PATH entry or a link would otherwise
+    # resolve differently from the scratch cwd the probe runs in (#290).
+    binary = os.path.realpath(found)
 
     binding = get_binding("opencode", require_verified=True)
     with tempfile.TemporaryDirectory(prefix="paa-opencode-probe-") as scratch:
@@ -85,10 +89,12 @@ def resolve_opencode_acp_command(
             try:
                 observed = parse_reported_version(output)
             except ValueError as exc:
+                # The raw banner stays out of the error: it can carry vendor text
+                # the ledger and logs should never see (#290). Its length is enough.
                 raise PaaError(
                     "installed OpenCode version probe returned no parseable version",
                     version_range=binding.version_range,
-                    actual=output[:160],
+                    output_chars=len(output),
                 ) from exc
             if not version_in_range(observed, binding.version_range):
                 message = (
