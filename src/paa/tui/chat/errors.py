@@ -157,33 +157,33 @@ def microcopy(kind: ErrorKind, exc: BaseException) -> str:
     reason = _reason(exc)
     if kind is ErrorKind.CANCELLED:
         return (
-            "turn stopped — you cancelled it (Esc); the ledger recorded "
-            "CHAT_TURN_CANCELLED, so a replay shows the stop honestly"
+            "turn stopped — you cancelled it with Esc. Nothing more is coming for "
+            "this turn; send a new message to continue"
         )
     if kind is ErrorKind.MODEL_RETRYABLE:
         return (
-            f"model error, turn failed — {reason}. Retries with backoff run "
-            "inside the model seam before this line, and none are left for "
-            "this turn. 3 straight failed turns open a circuit — /doctor "
-            "resets it"
+            f"model error, turn failed — {reason}. The app already retried this "
+            "request. After three failed turns in a row it pauses model calls; "
+            "/doctor resumes them. Next: try again in a moment"
         )
     if kind is ErrorKind.MODEL_PERMANENT:
         return (
-            f"model configuration error — {reason}. Next: /model echo to fall "
-            "back offline, or check the provider row in PAA_MODELS__*"
+            f"model configuration error — {reason}. Next: /model echo switches to "
+            "the offline echo model, or fix the model settings in your .env file "
+            "(PAA_MODELS__*)"
         )
     if kind is ErrorKind.POLICY:
         rule = getattr(exc, "rule", None) or getattr(exc, "capability", "policy")
         return (
             f"denied by policy — rule {rule!r} refused the action ({reason}). "
-            "Next: ask the operator to grant it (PAA_POLICY__MODE / the "
-            "session mandate); the denial is on the ledger either way"
+            "Next: see the active policy with /policy, or change PAA_POLICY__MODE "
+            "in your .env file. The denial is recorded either way"
         )
     if kind is ErrorKind.STORAGE:
         return (
-            f"storage error — {reason}. The turn was not lost: the ledger "
-            "holds every row written before the failure. Next: /doctor, or "
-            "check the relational backend"
+            f"storage error — {reason}. Your message was not lost: everything "
+            "saved before the failure is still there. Next: run /doctor, or check "
+            "that the database is reachable"
         )
     if kind is ErrorKind.SESSION:
         return (
@@ -191,6 +191,6 @@ def microcopy(kind: ErrorKind, exc: BaseException) -> str:
             "or /new to start over"
         )
     return (
-        f"unexpected error — {reason}. Next: F12 opens the log drawer; the "
-        "structured trace of this turn is in PAA_HOME/logs/chat.log"
+        f"unexpected error — {reason}. Next: press F12 to open the log drawer, "
+        "or find the full trace in logs/chat.log under your PAA home folder"
     )

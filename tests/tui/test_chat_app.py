@@ -1594,7 +1594,8 @@ async def test_microcopy_next_action_is_reachable_at_80_cols(
         strips = _last_system_strips(chat)
         surface = _strips_surface(strips)
         assert "Next:" in surface
-        assert "grant it" in surface  # the tail's actual next action
+        assert "/policy" in surface  # the tail's actual next action
+        assert "recorded either way" in surface  # the tail's last words
         assert not any(strip.text.rstrip().endswith("…") for strip in strips)
         assert len(strips) > 1
 
