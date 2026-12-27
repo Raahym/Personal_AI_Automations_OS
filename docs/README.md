@@ -87,6 +87,8 @@ Backend (agents, orchestration, policy, validation)
 Module-specific deep dives
 - [modules/ledger.md](modules/ledger.md)
 - [modules/agents.md](modules/agents.md)
+- [modules/authoring.md](modules/authoring.md)
+- [modules/eval.md](modules/eval.md)
 - [modules/context.md](modules/context.md)
 - [modules/memory.md](modules/memory.md) — VectorEmbeddingSink wired with drain of the pending-embedding backlog, touch-on-recall retention (`last_queried_at`/`use_count`), `MemoryCurator` scheduled in the daemon, extractor drop counters, explicit-only `prune_confidence_floor` / deprecated `decay_lambda`; end-to-end (restart + paraphrase recall) proof in `tests/memory/test_e2e_remember_recall.py`. Run summary in [SUMMARY.md](agent-ops/archive/20261106-memory-remembering-agent/SUMMARY.md); operator runbook *Memory curation* in [deployment-and-runtime](operations/deployment-and-runtime.md).
 - [modules/models.md](modules/models.md)
