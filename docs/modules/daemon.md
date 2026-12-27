@@ -19,11 +19,11 @@ cooperative via an `asyncio.Event`.
 
 ## Internal implementation
 
-### Loops (`src/paa/daemon.py:177`–`:286`)
+### Loops (`src/paa/daemon.py:177`–`:331`)
 - **Dispatch** (0.5s interval): `claim_batch=4` messages from
   `StreamName.ORCHESTRATOR_CORE`; runs each via `runtime.run(cid)`; `ack` on
   success, `nack` on failure (`src/paa/daemon.py:206`). If `runtime.queue is None`, sleeps
-  (`src/paa/daemon.py:185`).
+  (`src/paa/daemon.py:185`). Tasks whose workspaces do not overlap run concurrently; the rest, including all tasks that name no workspace, run one at a time.
 - **Ingestion** (1.0s): `MemoryCreator.run_batch(limit=25)` drains unprocessed
   signals into hot serving (`src/paa/daemon.py:284`); also drains the
   pending-embedding backlog (`src/paa/daemon.py:299`).
@@ -87,7 +87,7 @@ to `None` (ingestion skipped).
 
 ## Modification impact
 
-- Loop intervals are constructor params (`src/paa/daemon.py:59`–`:65`).
+- Loop intervals are constructor params (`src/paa/daemon.py:59`–`:68`).
 - Adding a loop means adding to `start()`'s task list and `stop()` handling.
 - Tests: daemon exercised via `tests/integration/` (16 tests per README).
 
