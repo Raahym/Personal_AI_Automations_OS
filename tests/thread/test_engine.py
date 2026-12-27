@@ -904,3 +904,44 @@ async def test_a_failed_worktree_leaves_the_grant_and_birth_rows(
     assert "threads/worktrees" in str(mandate_workspace)
     assert not Path(mandate_workspace).exists()
     assert not (paa_home / "threads" / f"{thread_id}.json").exists()
+
+
+async def test_swap_refuses_an_unverified_binding_before_journaling(
+    engine: ThreadEngine,
+    ledger: LedgerStore,
+    workspace: Path,
+    policy: PolicySettings,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #299: a refused swap leaves no transition row and closes nothing.
+
+    swap() used to check the binding without requiring verification, write the
+    harness_swapped row, and only then have run_segment refuse the unverified
+    target. The ledger ended with a transition over a segment that never ran.
+    """
+    from paa.thread import harness as harness_module
+    from paa.thread.harness import HarnessBinding
+
+    unverified = HarnessBinding(
+        name="assumed-vendor",
+        description="a row whose facts are still assumed",
+        argv_factory=lambda context: ("assumed-vendor",),
+    )
+    monkeypatch.setitem(harness_module._REGISTRY, unverified.name, unverified)
+
+    record = await engine.create_thread(
+        title="refuse an unverified swap target",
+        workspace=workspace,
+        policy=policy,
+        default_harness="fake-alpha",
+    )
+    await engine.run_segment(record.id)
+    before = await ledger.read_correlation(record.correlation_id())
+    segments_before = len(engine.load(record.id).segments)
+
+    with pytest.raises(ThreadError, match="HARNESS_FACTS_UNVERIFIED"):
+        await engine.swap(record.id, harness="assumed-vendor")
+
+    after = await ledger.read_correlation(record.correlation_id())
+    assert [row.event_type for row in after] == [row.event_type for row in before]
+    assert len(engine.load(record.id).segments) == segments_before

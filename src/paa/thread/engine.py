@@ -1086,7 +1086,10 @@ class ThreadEngine:
                 "nothing to swap from — run a segment on the thread first",
                 thread_id=thread_id,
             )
-        get_binding(harness)
+        # Verification is required here, before any close or journal write: a
+        # swap onto unverified facts must refuse without leaving a transition
+        # row or closing the live stint (issue #299).
+        get_binding(harness, require_verified=True)
         # Validate the Codex-only approval option before journaling a swap.
         # A rejected option must not leave a transition row for a segment
         # that will never start.
