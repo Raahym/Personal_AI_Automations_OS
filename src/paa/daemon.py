@@ -33,11 +33,14 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 import structlog
 
+from paa.ledger.replay import project
 from paa.models.base import redact
+from paa.storage.queue.base import QueueMessage
 
 if TYPE_CHECKING:
     from collections.abc import Awaitable, Callable
@@ -203,6 +206,49 @@ class Daemon:
         messages = await self._rt.queue.claim(
             StreamName.ORCHESTRATOR_CORE, "daemon", limit=self._claim_batch
         )
+        # #406: independent tasks run concurrently (bounded by claim_batch);
+        # tasks whose workspaces overlap stay serial, in claim order.
+        outcomes = await asyncio.gather(
+            *(self._run_serially(group) for group in await self._group_by_workspace(messages)),
+            return_exceptions=True,
+        )
+        for outcome in outcomes:
+            if isinstance(outcome, BaseException):
+                raise outcome
+        return len(messages)
+
+    async def _group_by_workspace(
+        self, messages: list[QueueMessage]
+    ) -> list[list[QueueMessage]]:
+        """Partition a batch so that no two groups can touch the same tree."""
+        groups: list[tuple[list[Path], list[QueueMessage]]] = []
+        unplaced: list[QueueMessage] = []
+        for msg in messages:
+            try:
+                state = await project(self._rt.ledger, msg.payload["correlation_id"])
+                declared = state.workspace_path or self._rt.settings.storage.workspace_root
+                # Undeclared tasks share the configured root, so they serialise.
+                paths = [Path(declared).resolve()] if declared else []
+            except Exception:
+                unplaced.append(msg)  # unknown tree: serialise these together
+                continue
+            members = [msg]
+            for group in list(groups):
+                if any(
+                    a.is_relative_to(b) or b.is_relative_to(a)
+                    for a in paths
+                    for b in group[0]
+                ):
+                    groups.remove(group)
+                    paths = paths + group[0]
+                    members = group[1] + members
+            groups.append((paths, members))
+        batches = [members for _, members in groups]
+        return [*batches, unplaced] if unplaced else batches
+
+    async def _run_serially(self, messages: list[QueueMessage]) -> None:
+        queue = self._rt.queue
+        assert queue is not None
         for msg in messages:
             cid = msg.payload.get("correlation_id")
             try:
@@ -216,10 +262,10 @@ class Daemon:
                     log.warning(
                         "daemon.message_dropped", message_id=msg.id, stream=msg.stream
                     )
-                    await self._rt.queue.nack(msg.id, "missing correlation_id")
+                    await queue.nack(msg.id, "missing correlation_id")
                     continue
                 await self._rt.run(cid)
-                await self._rt.queue.ack(msg.id)
+                await queue.ack(msg.id)
             except Exception as exc:
                 log.error("daemon.task_failed", correlation_id=cid, error=redact(str(exc)))
                 # F07: growing backoff from the claim snapshot's attempts
@@ -229,12 +275,11 @@ class Daemon:
                 # The missing-cid nack above keeps the default 0: it never
                 # re-runs anything, so its only cost is the bounded attempt
                 # bookkeeping on the way to the DLQ.
-                await self._rt.queue.nack(
+                await queue.nack(
                     msg.id,
                     redact(str(exc)),
                     retry_delay_seconds=min(60.0, 2.0 ** min(msg.attempts, 6)),
                 )
-        return len(messages)
 
     async def _ingestion_loop(self) -> None:
         creator = self._memory_creator()

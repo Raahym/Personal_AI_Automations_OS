@@ -280,3 +280,20 @@ class TestDaemon:
             await daemon.stop()
 
         assert attempts >= 2  # the crash was survived, not terminal
+
+async def test_concurrent_batch_drains_on_the_real_runtime(
+    runtime_full: Runtime, tmp_path: Path
+) -> None:
+    """#406: tasks in separate workspaces run at once and all commit."""
+    cids = []
+    for name in ("a", "b", "c"):
+        tree = tmp_path / name
+        tree.mkdir()
+        cids.append(await runtime_full.submit("do it", workspace_path=str(tree)))
+
+    assert await Daemon(runtime_full)._claim_and_run() == len(cids)
+
+    phases = [(await runtime_full.project(cid)).phase for cid in cids]
+    assert phases == [TaskPhase.COMMITTED] * len(cids)
+    for cid in cids:
+        assert await runtime_full.ledger.verify_chain(cid) == (True, [])
